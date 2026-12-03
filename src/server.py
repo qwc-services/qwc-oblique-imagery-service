@@ -1,24 +1,22 @@
-from flask import Flask, send_file, url_for
-from flask_restx import Resource, reqparse
 import datetime
 import fnmatch
 import math
-import numpy as np
 import os
-import rasterio
-
 from io import BytesIO
+
+import numpy as np
+import rasterio
+from flask import Flask, jsonify, send_file, url_for
+from flask_restx import Resource, reqparse
 from PIL import Image
 from qwc_services_core.api import Api, CaseInsensitiveArgument
 from qwc_services_core.app import app_nocache
-from qwc_services_core.auth import auth_manager, optional_auth, get_identity
-from qwc_services_core.tenant_handler import (
-    TenantHandler, TenantPrefixMiddleware, TenantSessionInterface)
-from qwc_services_core.runtime_config import RuntimeConfig
+from qwc_services_core.auth import auth_manager, get_identity, optional_auth
 from qwc_services_core.permissions_reader import PermissionsReader
+from qwc_services_core.runtime_config import RuntimeConfig
+from qwc_services_core.tenant_handler import TenantHandler, TenantPrefixMiddleware, TenantSessionInterface
 from rasterio.enums import Resampling
-from rasterio.windows import from_bounds, Window
-
+from rasterio.windows import Window
 
 # Flask application
 app = Flask(__name__)
@@ -54,7 +52,7 @@ def resolve_dataset(dataset):
     resources = (config.resources() or {}).get('oblique_image_datasets', [])
     resource = next((x for x in resources if x["name"] == dataset), None)
     if not resource:
-        app.logger.warning("Dataset does not exist: %s" % dataset)
+        app.logger.warning(f"Dataset does not exist: {dataset}")
         return None, None, None
 
     permissions_handler = PermissionsReader(tenant, app.logger)
@@ -66,11 +64,11 @@ def resolve_dataset(dataset):
     )
     if permissions_handler.permissions_default_allow():
         if dataset in restricted_oblique_datasets:
-            app.logger.warning("Dataset not permitted: %s" % dataset)
+            app.logger.warning(f"Dataset not permitted: {dataset}")
             return None, None, None
     else:
         if '*' not in permitted_oblique_datasets and dataset not in permitted_oblique_datasets:
-            app.logger.warning("Dataset not permitted: %s" % dataset)
+            app.logger.warning(f"Dataset not permitted: {dataset}")
             return None, None, None
 
     dataset_basedir = config.get('dataset_basedir', '/images')
@@ -115,18 +113,12 @@ def get_images(resource, dataset_dir):
                 bounds = list(ds.bounds)
                 res = (bounds[2] - bounds[0]) / ds.width
 
-                dpi = 90.71428571428571
-                ext_width = (bounds[2] - bounds[0])
-                img_width = ds.width / dpi * 0.0254
-                img_scale = ext_width / img_width
-                img_res =  ext_width / (ds.width / dpi * 0.0254) * 0.0254 / dpi
-
                 data = {
                     "file": filename,
                     "direction": file_direction,
                     "bounds": bounds,
                     "center": [0.5 * (bounds[0] + bounds[2]), 0.5 * (bounds[1] + bounds[3])],
-                    "resolutions": sorted(list([res] + [res * o for o in ds.overviews(1)]), reverse=True)
+                    "resolutions": sorted([res] + [res * o for o in ds.overviews(1)], reverse=True)
                 }
                 image_cache[path] = {'data': data, 'mtime': timestamp}
 
@@ -193,7 +185,9 @@ class DatasetConfig(Resource):
             "tileSize": config['tile_size'],
             "resolutions": images[0]["resolutions"], # Assume same resolution
             "crs": resource['crs'],
-            "url": url_for("tile", dataset=dataset, direction='dir', x=0, y=0, z=0, _external=True).replace("dir/0/0/0.png", "{direction}/{z}/{x}/{y}.png"),
+            "url": url_for(
+                "tile", dataset=dataset, direction='dir', x=0, y=0, z=0, _external=True
+            ).replace("dir/0/0/0.png", "{direction}/{z}/{x}/{y}.png"),
             "image_centers": {
                 "n": [img["center"] for img in images if img['direction'] == 'n'],
                 "e": [img["center"] for img in images if img['direction'] == 'e'],
@@ -201,7 +195,6 @@ class DatasetConfig(Resource):
                 "s": [img["center"] for img in images if img['direction'] == 's']
             }
         }
-        return result
 
 
 gettile_parser = reqparse.RequestParser(argument_class=CaseInsensitiveArgument)
@@ -287,11 +280,11 @@ class GetTile(Resource):
                     :
                 ] = clamped_data
 
-                A, B, C, D, E, F = ds.transform[:6]
+                A, B, _C, _D, _E, _F = ds.transform[:6]
                 image_angle = math.degrees(math.atan2(-B, A)) % 360
                 image_angle = min([0, 90, 180, 270, 360], key=lambda a: abs(a - image_angle)) % 360
         except Exception as e:
-            app.logger.debug("Failed to read image for window [%d, %d, %d, %d]: %s" % (minx, miny, maxx, maxy, str(e)))
+            app.logger.debug(f"Failed to read image for window [{minx}, {miny}, {maxx}, {maxy}]: {e}")
 
         # Convert to JPEG
         tile = Image.fromarray(data.astype(np.uint8), mode="RGBA")
