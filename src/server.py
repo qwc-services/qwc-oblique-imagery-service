@@ -1,13 +1,14 @@
 import datetime
 import fnmatch
+import json
 import math
 import os
 from io import BytesIO
 
 import numpy as np
 import rasterio
-from flask import Flask, jsonify, send_file, url_for
-from flask_restx import Resource, reqparse
+from flask import Flask, jsonify, request, send_file, url_for
+from flask_restx import Resource, fields, reqparse
 from PIL import Image
 from qwc_services_core.api import Api, CaseInsensitiveArgument
 from qwc_services_core.app import app_nocache
@@ -46,7 +47,7 @@ def resolve_dataset(dataset):
 
     identity = get_identity()
     tenant = tenant_handler.tenant()
-    config_handler = RuntimeConfig("obliqueImagery", app.logger)
+    config_handler = RuntimeConfig("obliqueImagery", app.logger, 'qwc-oblique-imagery-service.json')
     config = config_handler.tenant_config(tenant)
 
     resources = (config.resources() or {}).get('oblique_image_datasets', [])
@@ -71,12 +72,12 @@ def resolve_dataset(dataset):
             app.logger.warning(f"Dataset not permitted: {dataset}")
             return None, None, None
 
-    dataset_basedir = config.get('dataset_basedir', '/images')
+    dataset_basedir = config.get('dataset_basedir')
     dataset_dir = os.path.join(dataset_basedir, dataset)
 
     conf = {
-        "tile_size": config.get("tile_size", 256),
-        "margin": config.get("margin", 500)
+        "tile_size": config.get("tile_size"),
+        "margin": config.get("margin")
     }
 
     return resource, dataset_dir, conf
@@ -298,6 +299,33 @@ class GetTile(Resource):
         bio.seek(0)
 
         return send_file(bio, mimetype="image/png")
+
+""" service info endpoint """
+@api.route("/service_info")
+class ServiceInfo(Resource):
+    def get(self):
+        return jsonify({
+            "name": "obliqueImagery"
+        })
+
+""" schema endpoint """
+@api.route("/schema.json")
+class ConfigSchema(Resource):
+    def get(self):
+        with open(RuntimeConfig.schema_path('qwc-oblique-imagery-service.json')) as fh:
+            return jsonify(json.load(fh))
+
+""" config validation endpoint """
+@api.route("/validate_config")
+class ValidateConfig(Resource):
+    @api.expect((fields.Raw(), "JSON service config"))
+    def post(self):
+        handler = RuntimeConfig("obliqueImagery", app.logger, 'qwc-oblique-imagery-service.json')
+        config = request.get_json()
+        if config is None:
+            return jsonify({"errors": "Invalid or missing JSON payload"}), 400
+
+        return jsonify(handler.validate(config))
 
 """ readyness probe endpoint """
 @app.route("/ready", methods=['GET'])
